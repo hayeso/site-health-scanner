@@ -45,12 +45,11 @@ export const VERDICT_LABEL: Record<Verdict, string> = {
 };
 
 /**
- * Builds a prioritized remediation list from failed, verified checks plus any
- * Lighthouse performance opportunities. Sorted highest-impact first.
+ * Builds a prioritized remediation list from failed, verified checks (grouped by
+ * category label) plus any Lighthouse performance opportunities. Highest-impact first.
  */
 export function buildRemediation(
-  seoChecks: Check[],
-  securityChecks: Check[],
+  groups: { checks: Check[]; category: string }[],
   perfOpportunities: RemediationItem[],
 ): RemediationItem[] {
   const fromChecks = (checks: Check[], category: string): RemediationItem[] =>
@@ -64,8 +63,7 @@ export function buildRemediation(
       }));
 
   const all = [
-    ...fromChecks(securityChecks, "Security"),
-    ...fromChecks(seoChecks, "Technical SEO"),
+    ...groups.flatMap((g) => fromChecks(g.checks, g.category)),
     ...perfOpportunities,
   ];
 

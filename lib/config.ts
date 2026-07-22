@@ -1,15 +1,17 @@
 import type { CategoryKey, Severity } from "./types";
 
 /**
- * Category weights for the overall readiness score. Tuned to the platform emphasis
- * of the target role (site health, technical SEO, security, accessibility).
- * Kept here so they are transparent and easy to defend / adjust.
+ * Category weights for the overall readiness score. Content Relevance is LLM-only
+ * and may be null on a scan-only run; overallScore() re-normalizes over whichever
+ * categories actually produced a score. Kept here so weights are transparent.
  */
 export const WEIGHTS: Record<CategoryKey, number> = {
-  performance: 0.3,
-  seo: 0.3,
-  security: 0.25,
-  accessibility: 0.15,
+  performance: 0.2,
+  seo: 0.2,
+  aeo: 0.2,
+  security: 0.15,
+  accessibility: 0.1,
+  contentRelevance: 0.15,
 };
 
 /** Points used to weight severity when rolling checks up into a category score. */
@@ -28,6 +30,11 @@ export const BANDS = {
 export const CATEGORY_LABELS: Record<CategoryKey, string> = {
   performance: "Performance",
   seo: "Technical SEO",
+  aeo: "AEO Readiness",
   security: "Security",
   accessibility: "Accessibility",
+  contentRelevance: "Content Relevance",
 };
+
+/** Default OpenRouter model for the AI features; override with OPENROUTER_MODEL. */
+export const DEFAULT_MODEL = "openai/gpt-4o-mini";

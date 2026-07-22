@@ -1,6 +1,12 @@
 export type Severity = "high" | "med" | "low";
 
-export type CategoryKey = "performance" | "seo" | "security" | "accessibility";
+export type CategoryKey =
+  | "performance"
+  | "seo"
+  | "aeo"
+  | "security"
+  | "accessibility"
+  | "contentRelevance";
 
 export interface Check {
   id: string;
@@ -42,4 +48,65 @@ export interface ScanResult {
   /** graceful-degradation / context notes shown to the user */
   notes: string[];
   weights: Record<CategoryKey, number>;
+}
+
+// ---------------------------------------------------------------------------
+// AI-audit types (content relevance + strategic brief) — /api/ai-audit
+// ---------------------------------------------------------------------------
+
+export interface RelevancePage {
+  url: string;
+  title: string | null;
+  /** 0-100 topical relevance to the inferred core offering */
+  relevance: number;
+  onTopic: boolean;
+  reason: string;
+  /** short evidence snippet so the judgment is auditable, never presented as fact */
+  snippet: string;
+}
+
+export interface BriefItem {
+  priority: number;
+  title: string;
+  rationale: string;
+  category: string;
+}
+
+export interface AiAuditResult {
+  /** what the LLM inferred the business primarily sells / offers */
+  offering: string;
+  industry: string;
+  summary: string;
+  /** 0-100 rollup of page relevance, or null if no pages could be analyzed */
+  contentRelevanceScore: number | null;
+  pages: RelevancePage[];
+  brief: BriefItem[];
+  notes: string[];
+  model: string;
+}
+
+// ---------------------------------------------------------------------------
+// Generative-fix types — /api/fixes
+// ---------------------------------------------------------------------------
+
+export interface FixRewrite {
+  current: string | null;
+  suggested: string;
+  rationale: string;
+}
+
+export interface FaqItem {
+  question: string;
+  answer: string;
+}
+
+export interface GeneratedFixes {
+  title: FixRewrite;
+  metaDescription: FixRewrite;
+  /** paste-ready JSON-LD structured-data block */
+  jsonLd: string;
+  /** answer-first FAQ tuned for AEO citation */
+  faq: FaqItem[];
+  notes: string[];
+  model: string;
 }

@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { CATEGORY_LABELS, WEIGHTS } from "@/lib/config";
 import { analyzeSeo } from "@/lib/checks/seo";
 import { analyzeSecurity } from "@/lib/checks/security";
+import { analyzeAeo } from "@/lib/checks/aeo";
 import { runPageSpeed } from "@/lib/pagespeed";
+import { normalizeUrl, safeFetch } from "@/lib/http";
 import {
   buildRemediation,
   overallScore,
@@ -13,46 +15,6 @@ import type { CategoryResult, ScanResult } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
-// A standard browser UA, not a custom bot string. Many enterprise WAFs (Akamai,
-// Cloudflare) block unrecognized bot signatures by default even for public,
-// robots.txt-permitted pages — every mainstream auditing tool (Lighthouse,
-// Screaming Frog, Ahrefs) presents a browser UA for this same reason.
-const UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
-function normalizeUrl(input: string): string | null {
-  let raw = input.trim();
-  if (!raw) return null;
-  if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
-  try {
-    const u = new URL(raw);
-    if (!/^https?:$/.test(u.protocol)) return null;
-    return u.toString();
-  } catch {
-    return null;
-  }
-}
-
-/** Fetch a URL with a timeout; never throws. */
-async function safeFetch(
-  url: string,
-  timeoutMs: number,
-): Promise<Response | null> {
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    return await fetch(url, {
-      redirect: "follow",
-      signal: ctrl.signal,
-      headers: { "User-Agent": UA, Accept: "text/html,*/*" },
-    });
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(t);
-  }
-}
 
 export async function POST(req: Request) {
   let body: { url?: string };
@@ -73,11 +35,12 @@ export async function POST(req: Request) {
   const origin = new URL(url).origin;
   const notes: string[] = [];
 
-  // Run the page fetch, robots/sitemap checks, and PageSpeed in parallel.
-  const [pageRes, robotsRes, sitemapRes, psi] = await Promise.all([
+  // Run the page fetch, robots/sitemap/llms checks, and PageSpeed in parallel.
+  const [pageRes, robotsRes, sitemapRes, llmsRes, psi] = await Promise.all([
     safeFetch(url, 12000),
     safeFetch(`${origin}/robots.txt`, 6000),
     safeFetch(`${origin}/sitemap.xml`, 6000),
+    safeFetch(`${origin}/llms.txt`, 6000),
     runPageSpeed(url, AbortSignal.timeout(55000)),
   ]);
 
@@ -95,7 +58,7 @@ export async function POST(req: Request) {
     }
   } else {
     notes.push(
-      "Could not fetch the page directly (it may block automated requests). SEO and security checks that need the page body are marked unverified and excluded from scoring.",
+      "Could not fetch the page directly (it may block automated requests). Content-dependent checks are marked unverified and excluded from scoring.",
     );
   }
 
@@ -111,6 +74,7 @@ export async function POST(req: Request) {
     robotsOk: !!robotsRes?.ok,
     sitemapOk: !!sitemapRes?.ok,
   });
+  const aeoChecks = analyzeAeo({ html, llmsOk: !!llmsRes?.ok });
   const securityChecks = analyzeSecurity({ headers, finalUrl });
 
   const categories: CategoryResult[] = [
@@ -128,6 +92,14 @@ export async function POST(req: Request) {
       weight: WEIGHTS.seo,
       source: "checks",
       checks: seoChecks,
+    },
+    {
+      key: "aeo",
+      label: CATEGORY_LABELS.aeo,
+      score: scoreChecks(aeoChecks),
+      weight: WEIGHTS.aeo,
+      source: "checks",
+      checks: aeoChecks,
     },
     {
       key: "security",
@@ -154,7 +126,14 @@ export async function POST(req: Request) {
     overall,
     verdict: verdictFor(overall),
     categories,
-    remediation: buildRemediation(seoChecks, securityChecks, psi.opportunities),
+    remediation: buildRemediation(
+      [
+        { checks: securityChecks, category: "Security" },
+        { checks: aeoChecks, category: "AEO Readiness" },
+        { checks: seoChecks, category: "Technical SEO" },
+      ],
+      psi.opportunities,
+    ),
     notes,
     weights: WEIGHTS,
   };

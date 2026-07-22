@@ -1,58 +1,73 @@
-# Site Health & Replatforming-Readiness Scanner
+# Answer-Ready — AI SEO & AEO Audit
 
-Paste any public marketing URL and get a live, prioritized **replatforming-readiness**
-report: an overall 0–100 score plus sub-scores for **Performance, Technical SEO, Security,
-and Accessibility**, with fixes ranked by impact.
+Paste any public URL and get a live, prioritized audit of how ready a site is to be **found and
+cited by AI**. It combines a fast deterministic technical scan with an AI content audit and
+**generative fixes**.
 
 Built as a portfolio piece mapped to the *Digital Platforms & AI Marketing Transformation, VP*
 role — see `../validation-framework.md` and `../build-plan-idea-B.md`.
 
-## How it works
+## What it does
 
-For each scanned URL the app, in parallel:
-- calls **Google PageSpeed Insights** (Lighthouse) for Performance + Accessibility scores and
-  performance opportunities;
-- **fetches the page** server-side to read HTTP security headers and run technical-SEO checks;
-- checks **robots.txt** and **sitemap.xml** reachability.
+**1. Deterministic scan** (`/api/scan`, no LLM — fast) grades six dimensions:
+- **Performance** & **Accessibility** — Google PageSpeed Insights (Lighthouse).
+- **Technical SEO** — title/meta/canonical/viewport/robots/sitemap checks.
+- **AEO Readiness** — the signals that make a page citable by AI answer engines: meaningful
+  schema.org JSON-LD, FAQ/Q&A structure, an answer-first opening, E-E-A-T (author/date), evidence
+  density (stats/quotes), clean heading hierarchy, extractable (non-JS-shell) content, `llms.txt`.
+- **Security** — HTTPS + security-header posture.
 
-Scores roll up with transparent weights (Performance 30% · Technical SEO 30% · Security 25% ·
-Accessibility 15%; defined in `lib/config.ts`). Everything uses **public data only** — no
-auth, no private inputs.
+**2. AI content audit** (`/api/ai-audit`, LLM) crawls the homepage + N sampled sitemap pages,
+infers **what the business actually sells**, then scores each page's **topical relevance** to that
+offering — catching content drift (the "cakes on an insurance site" test) — and writes a
+context-aware **strategic brief**.
+
+**3. Generative fixes** (`/api/fixes`, LLM) drafts paste-ready artifacts: a rewritten title & meta
+description, a JSON-LD structured-data block, and an answer-first FAQ tuned for AI citation.
+
+Scores roll up with transparent weights (Performance 20 · Technical SEO 20 · AEO Readiness 20 ·
+Security 15 · Accessibility 10 · Content Relevance 15; in `lib/config.ts`). **Public data only** —
+no auth, no private inputs. AI judgments carry evidence snippets and are never presented as fact.
 
 ## Run locally
 
 ```bash
 npm install
-cp .env.local.example .env.local   # optional: add a PageSpeed API key
+cp .env.local.example .env.local   # add PAGESPEED_API_KEY and OPENROUTER_API_KEY
 npm run dev                        # http://localhost:3000
 ```
 
-The app works without an API key, but Google rate-limits unauthenticated PageSpeed requests —
-add `PAGESPEED_API_KEY` in `.env.local` for reliable scans.
+- `PAGESPEED_API_KEY` — [get one free](https://developers.google.com/speed/docs/insights/v5/get-started);
+  without it Google rate-limits Performance/Accessibility.
+- `OPENROUTER_API_KEY` — [get one](https://openrouter.ai/keys); powers the AI audit and fixes.
+  Without it the deterministic scan still works and the AI sections are disabled.
+- `OPENROUTER_MODEL` — optional; defaults to `openai/gpt-4o-mini` (cheap + capable).
 
-## Deploy (public URL anyone can use)
+## Deploy
 
-1. Push this folder to a Git repo (GitHub/GitLab).
-2. Import it at [vercel.com/new](https://vercel.com/new) — it auto-detects Next.js.
-3. Add an environment variable `PAGESPEED_API_KEY` in the Vercel project settings.
-4. Deploy → share the `*.vercel.app` URL.
+1. Push to a Git repo and import at [vercel.com/new](https://vercel.com/new) (auto-detects Next.js).
+2. Add `PAGESPEED_API_KEY`, `OPENROUTER_API_KEY` (and optionally `OPENROUTER_MODEL`) as env vars.
+3. Deploy → share the `*.vercel.app` URL.
 
-> Note: a full Lighthouse audit can take 15–30s. The scan route is configured with
-> `maxDuration = 60`; on Vercel's Hobby tier confirm your function timeout allows this.
+> Lighthouse + the AI passes can each take 15–40s. Routes use `maxDuration = 60`.
 
 ## Project layout
 
 ```
 app/
-  page.tsx            # interactive scanner UI (client component)
-  layout.tsx          # root layout + metadata
-  globals.css         # design system (teal/slate scorecard, light + dark)
-  api/scan/route.ts   # orchestration: fetch + PSI + scoring
+  page.tsx              # interactive UI: scan → AI audit → generative fixes
+  globals.css           # design system (teal/slate scorecard, light + dark)
+  api/scan/route.ts     # deterministic scan + AEO readiness
+  api/ai-audit/route.ts # LLM: offering inference, content relevance, strategic brief
+  api/fixes/route.ts    # LLM: title/meta/JSON-LD/FAQ generation
 lib/
-  types.ts            # shared types
-  config.ts           # weights, severity points, verdict bands
-  pagespeed.ts        # PageSpeed Insights client
-  checks/seo.ts       # technical-SEO checklist (regex, no deps)
-  checks/security.ts  # security-header checklist
-  score.ts            # score rollups, verdict, remediation ranking
+  config.ts             # weights, severity points, verdict bands, default model
+  http.ts               # shared fetch/normalize (browser UA for WAF-guarded sites)
+  extract.ts            # dependency-free HTML text/heading/JSON-LD extraction
+  crawl.ts              # sitemap sampling + page text crawl
+  score.ts              # score rollups, verdict, remediation ranking
+  checks/{seo,security,aeo}.ts   # deterministic checklists
+  ai/openrouter.ts      # OpenRouter client + robust JSON parsing
+  ai/{relevance,synthesize,fixes}.ts  # the three LLM tasks
+  pagespeed.ts          # PageSpeed Insights client
 ```
