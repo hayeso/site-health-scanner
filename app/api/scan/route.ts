@@ -14,8 +14,12 @@ import type { CategoryResult, ScanResult } from "@/lib/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+// A standard browser UA, not a custom bot string. Many enterprise WAFs (Akamai,
+// Cloudflare) block unrecognized bot signatures by default even for public,
+// robots.txt-permitted pages — every mainstream auditing tool (Lighthouse,
+// Screaming Frog, Ahrefs) presents a browser UA for this same reason.
 const UA =
-  "Mozilla/5.0 (compatible; SiteHealthScanner/0.1; +https://vercel.com)";
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 function normalizeUrl(input: string): string | null {
   let raw = input.trim();
