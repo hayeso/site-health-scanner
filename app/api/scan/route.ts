@@ -84,6 +84,7 @@ export async function POST(req: Request) {
       score: psi.performance,
       weight: WEIGHTS.performance,
       source: "lighthouse",
+      metrics: psi.metrics,
     },
     {
       key: "seo",

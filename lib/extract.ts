@@ -4,7 +4,7 @@ const BLOCK_STRIP = /<(script|style|noscript|template|svg)[\s\S]*?<\/\1>/gi;
 const BOILERPLATE = /<(nav|header|footer|aside)[\s\S]*?<\/\1>/gi;
 
 /** Decode the handful of HTML entities that matter for readable text. */
-function decodeEntities(s: string): string {
+export function decodeEntities(s: string): string {
   return s
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")

@@ -1,10 +1,11 @@
 import type { Check } from "../types";
+import { decodeEntities } from "../extract";
 
 /** Lightweight, dependency-free HTML signal extraction (regex-based). */
 
 function match(re: RegExp, html: string): string | null {
   const m = html.match(re);
-  return m ? (m[1] ?? "").trim() : null;
+  return m ? decodeEntities((m[1] ?? "").trim()) : null;
 }
 
 function countTags(tag: string, html: string): number {

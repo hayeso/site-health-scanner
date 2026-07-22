@@ -18,6 +18,14 @@ export interface Check {
   detail: string;
 }
 
+export interface PerfMetric {
+  id: string;
+  label: string;
+  /** human-readable value, e.g. "4.2 s" */
+  value: string;
+  rating: "good" | "warn" | "poor";
+}
+
 export interface CategoryResult {
   key: CategoryKey;
   label: string;
@@ -26,6 +34,8 @@ export interface CategoryResult {
   weight: number;
   source: "lighthouse" | "checks";
   checks?: Check[];
+  /** Core Web Vitals breakdown that explains a Lighthouse score */
+  metrics?: PerfMetric[];
 }
 
 export interface RemediationItem {

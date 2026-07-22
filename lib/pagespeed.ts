@@ -1,4 +1,4 @@
-import type { RemediationItem, Severity } from "./types";
+import type { PerfMetric, RemediationItem, Severity } from "./types";
 
 const PSI_ENDPOINT =
   "https://www.googleapis.com/pagespeedonline/v5/runPagespeed";
@@ -7,8 +7,25 @@ export interface PsiResult {
   performance: number | null; // 0-100
   accessibility: number | null; // 0-100
   opportunities: RemediationItem[];
+  metrics: PerfMetric[];
   available: boolean;
   error?: string;
+}
+
+/** The Core Web Vitals / lab metrics we surface to explain the Performance score. */
+const METRIC_AUDITS: { id: string; label: string }[] = [
+  { id: "largest-contentful-paint", label: "Largest Contentful Paint" },
+  { id: "cumulative-layout-shift", label: "Cumulative Layout Shift" },
+  { id: "total-blocking-time", label: "Total Blocking Time" },
+  { id: "first-contentful-paint", label: "First Contentful Paint" },
+  { id: "speed-index", label: "Speed Index" },
+];
+
+function ratingFor(score: number | null | undefined): PerfMetric["rating"] {
+  if (typeof score !== "number") return "warn";
+  if (score >= 0.9) return "good";
+  if (score >= 0.5) return "warn";
+  return "poor";
 }
 
 interface LighthouseAudit {
@@ -41,6 +58,7 @@ export async function runPageSpeed(
         performance: null,
         accessibility: null,
         opportunities: [],
+        metrics: [],
         available: false,
         error: `PageSpeed API returned ${res.status}.`,
       };
@@ -77,10 +95,17 @@ export async function runPageSpeed(
         };
       });
 
+    const metrics: PerfMetric[] = METRIC_AUDITS.flatMap(({ id, label }) => {
+      const a = audits[id];
+      if (!a || !a.displayValue) return [];
+      return [{ id, label, value: a.displayValue, rating: ratingFor(a.score) }];
+    });
+
     return {
       performance: toScore(cats.performance?.score),
       accessibility: toScore(cats.accessibility?.score),
       opportunities,
+      metrics,
       available: true,
     };
   } catch (err) {
@@ -88,6 +113,7 @@ export async function runPageSpeed(
       performance: null,
       accessibility: null,
       opportunities: [],
+      metrics: [],
       available: false,
       error: err instanceof Error ? err.message : "PageSpeed request failed.",
     };

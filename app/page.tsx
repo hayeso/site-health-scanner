@@ -4,7 +4,9 @@ import { useState } from "react";
 import type {
   AiAuditResult,
   CategoryResult,
+  Check,
   GeneratedFixes,
+  PerfMetric,
   RelevancePage,
   ScanResult,
 } from "@/lib/types";
@@ -25,9 +27,19 @@ function scoreClass(score: number | null): string {
   return "crit";
 }
 
+const ratingClass: Record<PerfMetric["rating"], string> = {
+  good: "good",
+  warn: "warn",
+  poor: "crit",
+};
+
+function findCat(result: ScanResult, key: string): CategoryResult | undefined {
+  return result.categories.find((c) => c.key === key);
+}
+
 export default function Home() {
   const [url, setUrl] = useState("");
-  const [depth, setDepth] = useState(5);
+  const [depth, setDepth] = useState(10);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ScanResult | null>(null);
@@ -57,8 +69,12 @@ export default function Home() {
         body: JSON.stringify({ url: value }),
       });
       const data = await res.json();
-      if (!res.ok) setError(data.error ?? "Scan failed. Please try another URL.");
-      else setResult(data as ScanResult);
+      if (!res.ok) {
+        setError(data.error ?? "Scan failed. Please try another URL.");
+      } else {
+        setResult(data as ScanResult);
+        runAiAudit(data as ScanResult); // cohesive run: AI audit follows the scan
+      }
     } catch {
       setError("Network error — could not reach the scanner.");
     } finally {
@@ -66,8 +82,7 @@ export default function Home() {
     }
   }
 
-  async function runAiAudit() {
-    if (!result) return;
+  async function runAiAudit(scanResult: ScanResult) {
     setAiLoading(true);
     setAiError(null);
     setAi(null);
@@ -76,10 +91,10 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          url: result.url,
+          url: scanResult.url,
           depth,
-          categories: result.categories.map((c) => ({ label: c.label, score: c.score })),
-          failing: result.remediation.map((r) => ({
+          categories: scanResult.categories.map((c) => ({ label: c.label, score: c.score })),
+          failing: scanResult.remediation.map((r) => ({
             category: r.category,
             label: r.label,
             detail: r.detail,
@@ -87,7 +102,7 @@ export default function Home() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) setAiError(data.error ?? "AI audit failed.");
+      if (!res.ok) setAiError(data.error ?? "AI audit unavailable.");
       else setAi(data as AiAuditResult);
     } catch {
       setAiError("Network error — could not run the AI audit.");
@@ -123,10 +138,9 @@ export default function Home() {
         <p className="eyebrow">AI SEO &amp; AEO Audit</p>
         <h1>Is this site ready to be found — and cited — by AI?</h1>
         <p className="dek">
-          Paste any public URL. A fast technical scan grades performance, security,
-          SEO and <strong>AEO readiness</strong> (how citable your content is to AI
-          answer engines). Then AI reads the site, checks whether the content is
-          actually about what you sell, and <strong>drafts the fixes</strong>.
+          Paste any public URL. One run grades the technical foundation, checks
+          whether the content matches what the business actually sells, measures
+          how citable it is to AI answer engines, and drafts the fixes.
         </p>
 
         <form
@@ -140,13 +154,23 @@ export default function Home() {
             type="text"
             inputMode="url"
             placeholder="e.g. aviva.ie"
-            aria-label="Website URL to scan"
+            aria-label="Website URL to audit"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             disabled={loading}
           />
+          <label className="depth">
+            Sample
+            <select value={depth} onChange={(e) => setDepth(Number(e.target.value))} disabled={loading}>
+              {DEPTHS.map((d) => (
+                <option key={d} value={d}>
+                  {d} pages
+                </option>
+              ))}
+            </select>
+          </label>
           <button type="submit" disabled={loading}>
-            {loading ? "Scanning…" : "Scan"}
+            {loading ? "Auditing…" : "Audit"}
           </button>
         </form>
         <div className="examples">
@@ -171,7 +195,7 @@ export default function Home() {
       {loading && (
         <div className="status">
           <div className="spinner" aria-hidden="true" />
-          <p>Running a live Lighthouse audit — this can take 15–30 seconds.</p>
+          <p>Running the technical audit (live Lighthouse) — 15–30 seconds.</p>
         </div>
       )}
 
@@ -183,223 +207,177 @@ export default function Home() {
 
       {result && !loading && (
         <>
-          <Results result={result} />
-          <AiSection
-            depth={depth}
-            setDepth={setDepth}
-            loading={aiLoading}
-            error={aiError}
+          <Snapshot
+            result={result}
             ai={ai}
-            onRun={runAiAudit}
-          />
-          <FixesSection
-            loading={fixLoading}
-            error={fixError}
+            aiLoading={aiLoading}
+            aiError={aiError}
             fixes={fixes}
-            onRun={draftFixes}
-            hasAudit={!!ai}
+            fixLoading={fixLoading}
+            fixError={fixError}
+            onDraft={draftFixes}
           />
+          <ContentSegment
+            result={result}
+            ai={ai}
+            aiLoading={aiLoading}
+            aiError={aiError}
+            depth={depth}
+            fixes={fixes}
+          />
+          <AeoSegment result={result} ai={ai} aiLoading={aiLoading} fixes={fixes} />
+          <PerformanceSegment result={result} />
+          <TechnicalSegment result={result} fixes={fixes} />
         </>
       )}
 
       <footer className="site-foot">
-        Overall score weights: Performance 20% · Technical SEO 20% · AEO Readiness
-        20% · Security 15% · Accessibility 10% · Content Relevance 15%. Technical data
-        from Google PageSpeed Insights + live HTTP/HTML checks; AI analysis via
-        OpenRouter. Public data only.
+        Weights: Performance 20 · Technical SEO 20 · AEO Readiness 20 · Security 15 ·
+        Accessibility 10 · Content Relevance 15. Technical data from Google PageSpeed
+        Insights + live HTTP/HTML checks; AI analysis via OpenRouter. Public data only;
+        AI judgments carry evidence and are not presented as fact.
       </footer>
     </main>
   );
 }
 
-function Results({ result }: { result: ScanResult }) {
+/* ---------------- Snapshot ---------------- */
+
+function Snapshot({
+  result,
+  ai,
+  aiLoading,
+  aiError,
+  fixes,
+  fixLoading,
+  fixError,
+  onDraft,
+}: {
+  result: ScanResult;
+  ai: AiAuditResult | null;
+  aiLoading: boolean;
+  aiError: string | null;
+  fixes: GeneratedFixes | null;
+  fixLoading: boolean;
+  fixError: string | null;
+  onDraft: () => void;
+}) {
   return (
-    <section className="results">
-      <div className={`headline ${scoreClass(result.overall)}`}>
-        <div className="headline-score">
-          <span className="num">{result.overall}</span>
-          <span className="denom">/ 100</span>
-        </div>
-        <div className="headline-meta">
-          <span className={`verdict ${scoreClass(result.overall)}`}>
-            {VERDICT_LABEL[result.verdict]}
-          </span>
-          <a href={result.finalUrl} target="_blank" rel="noreferrer" className="scanned-url">
-            {result.finalUrl}
-          </a>
+    <section className="snapshot">
+      <div className={`snap-score ${scoreClass(result.overall)}`}>
+        <span className="num">{result.overall}</span>
+        <span className="denom">/100</span>
+        <span className="verdict">{VERDICT_LABEL[result.verdict]}</span>
+      </div>
+      <div className="snap-body">
+        <a href={result.finalUrl} target="_blank" rel="noreferrer" className="scanned-url">
+          {result.finalUrl}
+        </a>
+        {aiLoading && <p className="snap-summary muted">Reading the site with AI…</p>}
+        {ai && (
+          <>
+            <p className="snap-summary">{ai.summary}</p>
+            <p className="snap-offering">
+              <span className="offering-k">Sells</span> {ai.offering}
+              <span className="industry-chip">{ai.industry}</span>
+            </p>
+          </>
+        )}
+        {aiError && !aiLoading && (
+          <p className="snap-summary muted">AI analysis unavailable ({aiError}).</p>
+        )}
+        <div className="snap-actions">
+          {!fixes && (
+            <button className="ai-btn" onClick={onDraft} disabled={fixLoading}>
+              {fixLoading ? "Drafting fixes…" : "Draft AI fixes"}
+            </button>
+          )}
+          {fixes && <span className="done-tag">✓ AI fixes drafted below</span>}
+          {fixError && <span className="err-tag">{fixError}</span>}
         </div>
       </div>
-
-      {result.notes.length > 0 && (
-        <ul className="notes">
-          {result.notes.map((n, i) => (
-            <li key={i}>{n}</li>
-          ))}
-        </ul>
-      )}
-
-      <div className="cat-grid">
-        {result.categories.map((c) => (
-          <CategoryCard key={c.key} cat={c} />
-        ))}
-      </div>
-
-      {result.remediation.length > 0 && (
-        <div className="remediation">
-          <h2>Prioritized fixes</h2>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Priority</th>
-                  <th>Issue</th>
-                  <th>Area</th>
-                  <th>Detail</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.remediation.map((r, i) => (
-                  <tr key={i}>
-                    <td>
-                      <span className={`sev sev-${r.severity}`}>{r.severity}</span>
-                    </td>
-                    <td className="issue">{r.label}</td>
-                    <td>{r.category}</td>
-                    <td className="detail">{r.detail}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
     </section>
   );
 }
 
-function CategoryCard({ cat }: { cat: CategoryResult }) {
-  const cls = scoreClass(cat.score);
+/* ---------------- Segment shell ---------------- */
+
+function Segment({
+  n,
+  title,
+  audience,
+  score,
+  children,
+}: {
+  n: number;
+  title: string;
+  audience?: string;
+  score?: number | null;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="cat-card">
-      <div className="cat-head">
-        <span className="cat-label">{cat.label}</span>
-        <span className={`cat-score ${cls}`}>
-          {cat.score === null ? "N/A" : cat.score}
-        </span>
+    <section className="segment">
+      <div className="seg-head">
+        <span className="seg-n">{n}</span>
+        <h2>{title}</h2>
+        {audience && <span className="seg-audience">{audience}</span>}
+        {score !== undefined && (
+          <span className={`seg-score ${scoreClass(score)}`}>
+            {score === null ? "N/A" : score}
+          </span>
+        )}
       </div>
-      <div className="meter">
-        <div className={`meter-fill ${cls}`} style={{ width: `${cat.score ?? 0}%` }} />
-      </div>
-      <span className="cat-weight">{Math.round(cat.weight * 100)}% of overall</span>
-      {cat.checks && (
-        <ul className="checklist">
-          {cat.checks.map((ch) => (
-            <li key={ch.id} className={ch.verified ? (ch.passed ? "pass" : "fail") : "unknown"}>
-              <span className="tick" aria-hidden="true">
-                {ch.verified ? (ch.passed ? "✓" : "✕") : "–"}
-              </span>
-              <span className="ck-label" title={ch.detail}>
-                {ch.label}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+      {children}
+    </section>
   );
 }
 
-function AiSection({
-  depth,
-  setDepth,
-  loading,
-  error,
+/* ---------------- 1. Content & Messaging ---------------- */
+
+function ContentSegment({
+  result,
   ai,
-  onRun,
+  aiLoading,
+  aiError,
+  depth,
+  fixes,
 }: {
-  depth: number;
-  setDepth: (n: number) => void;
-  loading: boolean;
-  error: string | null;
+  result: ScanResult;
   ai: AiAuditResult | null;
-  onRun: () => void;
+  aiLoading: boolean;
+  aiError: string | null;
+  depth: number;
+  fixes: GeneratedFixes | null;
 }) {
+  const seo = findCat(result, "seo");
+  const titleCheck = seo?.checks?.find((c) => c.id === "title");
+  const metaCheck = seo?.checks?.find((c) => c.id === "meta-description");
+
   return (
-    <section className="ai-section">
-      <div className="ai-head">
-        <div>
-          <h2>AI content audit</h2>
-          <p className="ai-sub">
-            AI infers what this business sells, then checks whether the site&apos;s
-            content actually supports it — the &ldquo;cakes on an insurance
-            site&rdquo; test — and writes a prioritized brief.
+    <Segment
+      n={1}
+      title="Content & Messaging"
+      audience="content / marketing"
+      score={ai?.contentRelevanceScore}
+    >
+      <p className="seg-lead">
+        Does the site actually talk about what it sells — and do the titles sell it?
+      </p>
+
+      {aiLoading && (
+        <div className="inline-status">
+          <div className="spinner sm" aria-hidden="true" /> Scoring content relevance…
+        </div>
+      )}
+      {aiError && !aiLoading && <p className="muted small">Relevance analysis unavailable.</p>}
+
+      {ai && (
+        <>
+          <p className="sample-note">
+            Sampled {ai.pages.length} page{ai.pages.length === 1 ? "" : "s"} (up to {depth}).
+            This is a spot-check — a full-site audit crawls every URL for a definitive
+            view, but takes considerably longer.
           </p>
-        </div>
-        {!ai && (
-          <div className="ai-controls">
-            <label className="depth">
-              Pages
-              <select
-                value={depth}
-                onChange={(e) => setDepth(Number(e.target.value))}
-                disabled={loading}
-              >
-                {DEPTHS.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="ai-btn" onClick={onRun} disabled={loading}>
-              {loading ? "Analyzing…" : "Run AI audit"}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {loading && (
-        <div className="status">
-          <div className="spinner" aria-hidden="true" />
-          <p>Reading the site with AI and scoring topical relevance…</p>
-        </div>
-      )}
-      {error && !loading && (
-        <div className="status error" role="alert">
-          {error}
-        </div>
-      )}
-
-      {ai && !loading && (
-        <div className="ai-result">
-          <div className="offering">
-            <span className="offering-k">Inferred offering</span>
-            <span className="offering-v">{ai.offering}</span>
-            <span className="industry-chip">{ai.industry}</span>
-          </div>
-
-          <p className="ai-summary">{ai.summary}</p>
-
-          <div className="ai-grid">
-            <div className="relevance-card">
-              <div className="cat-head">
-                <span className="cat-label">Content Relevance</span>
-                <span className={`cat-score ${scoreClass(ai.contentRelevanceScore)}`}>
-                  {ai.contentRelevanceScore ?? "N/A"}
-                </span>
-              </div>
-              <div className="meter">
-                <div
-                  className={`meter-fill ${scoreClass(ai.contentRelevanceScore)}`}
-                  style={{ width: `${ai.contentRelevanceScore ?? 0}%` }}
-                />
-              </div>
-              <span className="cat-weight">
-                {ai.pages.length} page{ai.pages.length === 1 ? "" : "s"} analyzed
-              </span>
-            </div>
-          </div>
-
           <div className="table-scroll">
             <table>
               <thead>
@@ -417,33 +395,23 @@ function AiSection({
               </tbody>
             </table>
           </div>
-
-          {ai.brief.length > 0 && (
-            <div className="brief">
-              <h3>AI strategic brief</h3>
-              <ol className="brief-list">
-                {ai.brief.map((b, i) => (
-                  <li key={i}>
-                    <div className="brief-top">
-                      <span className="brief-title">{b.title}</span>
-                      <span className="brief-cat">{b.category}</span>
-                    </div>
-                    <p className="brief-why">{b.rationale}</p>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-
-          {ai.notes.map((n, i) => (
-            <p key={i} className="ai-note">
-              {n}
-            </p>
-          ))}
-          <p className="model-tag">Model: {ai.model}</p>
-        </div>
+        </>
       )}
-    </section>
+
+      <div className="subblock">
+        <h3>Titles &amp; meta description</h3>
+        <ul className="checklist wide">
+          {titleCheck && <CheckLi check={titleCheck} />}
+          {metaCheck && <CheckLi check={metaCheck} />}
+        </ul>
+        {fixes && (
+          <div className="fixes-inline">
+            <FixRow label="Suggested title" text={fixes.title.suggested} rationale={fixes.title.rationale} current={fixes.title.current} />
+            <FixRow label="Suggested meta description" text={fixes.metaDescription.suggested} rationale={fixes.metaDescription.rationale} current={fixes.metaDescription.current} />
+          </div>
+        )}
+      </div>
+    </Segment>
   );
 }
 
@@ -480,6 +448,242 @@ function RelevanceRow({ page }: { page: RelevancePage }) {
   );
 }
 
+/* ---------------- 2. AI Readiness (AEO) + Recommendations ---------------- */
+
+function AeoSegment({
+  result,
+  ai,
+  aiLoading,
+  fixes,
+}: {
+  result: ScanResult;
+  ai: AiAuditResult | null;
+  aiLoading: boolean;
+  fixes: GeneratedFixes | null;
+}) {
+  const aeo = findCat(result, "aeo");
+  return (
+    <Segment n={2} title="AI Answer-Engine Readiness" audience="AEO / GEO" score={aeo?.score ?? null}>
+      <p className="seg-lead">
+        How likely is this page to be quoted by ChatGPT, Perplexity &amp; Google AI
+        Overviews — and what to do about it.
+      </p>
+
+      {aeo?.checks && (
+        <ul className="checklist wide">
+          {aeo.checks.map((c) => (
+            <CheckLi key={c.id} check={c} />
+          ))}
+        </ul>
+      )}
+
+      <div className="subblock">
+        <h3>AI recommendations</h3>
+        {aiLoading && (
+          <div className="inline-status">
+            <div className="spinner sm" aria-hidden="true" /> Writing recommendations…
+          </div>
+        )}
+        {ai && ai.brief.length > 0 && <ChecklistRecs items={ai.brief} />}
+        {ai && ai.brief.length === 0 && <p className="muted small">No recommendations generated.</p>}
+      </div>
+
+      {fixes && fixes.faq.length > 0 && (
+        <div className="subblock">
+          <div className="fix-head">
+            <h3>Answer-first FAQ (drafted)</h3>
+            <CopyBlock label="FAQ" text={fixes.faq.map((f) => `Q: ${f.question}\nA: ${f.answer}`).join("\n\n")} />
+          </div>
+          <dl className="faq">
+            {fixes.faq.map((f, i) => (
+              <div key={i}>
+                <dt>{f.question}</dt>
+                <dd>{f.answer}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+    </Segment>
+  );
+}
+
+function ChecklistRecs({ items }: { items: { title: string; category: string; rationale: string }[] }) {
+  const [done, setDone] = useState<Set<number>>(new Set());
+  const toggle = (i: number) =>
+    setDone((prev) => {
+      const next = new Set(prev);
+      next.has(i) ? next.delete(i) : next.add(i);
+      return next;
+    });
+  return (
+    <ul className="recs">
+      {items.map((it, i) => (
+        <li key={i} className={done.has(i) ? "checked" : ""}>
+          <label>
+            <input type="checkbox" checked={done.has(i)} onChange={() => toggle(i)} />
+            <span className="rec-body">
+              <span className="rec-top">
+                <span className="rec-title">{it.title}</span>
+                <span className="rec-cat">{it.category}</span>
+              </span>
+              <span className="rec-why">{it.rationale}</span>
+            </span>
+          </label>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/* ---------------- 3. Performance & Speed ---------------- */
+
+function PerformanceSegment({ result }: { result: ScanResult }) {
+  const perf = findCat(result, "performance");
+  const a11y = findCat(result, "accessibility");
+  const opps = result.remediation.filter((r) => r.category === "Performance");
+
+  return (
+    <Segment n={3} title="Performance & Speed" audience="engineering" score={perf?.score ?? null}>
+      <p className="seg-lead">
+        Real Lighthouse lab data — the metrics behind the score, and the biggest wins.
+      </p>
+
+      {perf?.metrics && perf.metrics.length > 0 ? (
+        <div className="metrics">
+          {perf.metrics.map((m) => (
+            <div key={m.id} className={`metric ${ratingClass[m.rating]}`}>
+              <span className="metric-val">{m.value}</span>
+              <span className="metric-label">{m.label}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="muted small">
+          Lab metrics unavailable (PageSpeed did not return data for this URL).
+        </p>
+      )}
+
+      {opps.length > 0 && (
+        <div className="subblock">
+          <h3>Biggest opportunities</h3>
+          <ul className="opps">
+            {opps.map((o, i) => (
+              <li key={i}>
+                <span className="opp-label">{o.label}</span>
+                <span className="opp-detail">{o.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <p className="a11y-line">
+        Accessibility:{" "}
+        <span className={`inline-score ${scoreClass(a11y?.score ?? null)}`}>
+          {a11y?.score ?? "N/A"}
+        </span>{" "}
+        (Lighthouse)
+      </p>
+    </Segment>
+  );
+}
+
+/* ---------------- 4. Technical Foundation (collapsible) ---------------- */
+
+function TechnicalSegment({ result, fixes }: { result: ScanResult; fixes: GeneratedFixes | null }) {
+  const [open, setOpen] = useState(false);
+  const seo = findCat(result, "seo");
+  const security = findCat(result, "security");
+  const techSeo = (seo?.checks ?? []).filter(
+    (c) => c.id !== "title" && c.id !== "meta-description",
+  );
+
+  return (
+    <section className="segment">
+      <button className="seg-head collapsible" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className="seg-n">4</span>
+        <h2>Technical Foundation</h2>
+        <span className="seg-audience">engineering / platform</span>
+        <span className="chevron">{open ? "▾" : "▸"}</span>
+      </button>
+
+      {open && (
+        <div className="tech-body">
+          {security?.checks && (
+            <div className="subblock">
+              <h3>Security ({security.score ?? "N/A"})</h3>
+              <ul className="checklist wide">
+                {security.checks.map((c) => (
+                  <CheckLi key={c.id} check={c} />
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="subblock">
+            <h3>Technical SEO ({seo?.score ?? "N/A"})</h3>
+            <ul className="checklist wide">
+              {techSeo.map((c) => (
+                <CheckLi key={c.id} check={c} />
+              ))}
+            </ul>
+          </div>
+          {fixes && (
+            <div className="subblock">
+              <div className="fix-head">
+                <h3>JSON-LD structured data (drafted)</h3>
+                <CopyBlock label="JSON-LD" text={fixes.jsonLd} />
+              </div>
+              <pre className="code">{fixes.jsonLd}</pre>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ---------------- shared bits ---------------- */
+
+function CheckLi({ check }: { check: Check }) {
+  const cls = check.verified ? (check.passed ? "pass" : "fail") : "unknown";
+  return (
+    <li className={cls}>
+      <span className="tick" aria-hidden="true">
+        {check.verified ? (check.passed ? "✓" : "✕") : "–"}
+      </span>
+      <span className="ck-body">
+        <span className="ck-label">{check.label}</span>
+        <span className="ck-detail">{check.detail}</span>
+      </span>
+    </li>
+  );
+}
+
+function FixRow({
+  label,
+  text,
+  rationale,
+  current,
+}: {
+  label: string;
+  text: string;
+  rationale: string;
+  current: string | null;
+}) {
+  return (
+    <div className="fix-row">
+      <div className="fix-head">
+        <span className="fix-label">{label}</span>
+        <CopyBlock label="text" text={text} />
+      </div>
+      {current && <p className="fix-current">{current}</p>}
+      <p className="fix-suggested">{text}</p>
+      {rationale && <p className="fix-why">{rationale}</p>}
+    </div>
+  );
+}
+
 function CopyBlock({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -497,109 +701,5 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
     >
       {copied ? "Copied ✓" : `Copy ${label}`}
     </button>
-  );
-}
-
-function FixesSection({
-  loading,
-  error,
-  fixes,
-  onRun,
-  hasAudit,
-}: {
-  loading: boolean;
-  error: string | null;
-  fixes: GeneratedFixes | null;
-  onRun: () => void;
-  hasAudit: boolean;
-}) {
-  return (
-    <section className="fixes-section">
-      <div className="ai-head">
-        <div>
-          <h2>Generative fixes</h2>
-          <p className="ai-sub">
-            AI drafts the actual artifacts — a rewritten title &amp; meta
-            description, paste-ready JSON-LD schema, and an answer-first FAQ tuned
-            for AI citation.{" "}
-            {!hasAudit && "Run the AI audit first for offering-aware fixes."}
-          </p>
-        </div>
-        {!fixes && (
-          <button className="ai-btn" onClick={onRun} disabled={loading}>
-            {loading ? "Drafting…" : "Draft fixes with AI"}
-          </button>
-        )}
-      </div>
-
-      {loading && (
-        <div className="status">
-          <div className="spinner" aria-hidden="true" />
-          <p>Generating fixes…</p>
-        </div>
-      )}
-      {error && !loading && (
-        <div className="status error" role="alert">
-          {error}
-        </div>
-      )}
-
-      {fixes && !loading && (
-        <div className="fixes-result">
-          <div className="fix-block">
-            <div className="fix-head">
-              <span className="fix-label">Title tag</span>
-              <CopyBlock label="title" text={fixes.title.suggested} />
-            </div>
-            {fixes.title.current && (
-              <p className="fix-current">Current: {fixes.title.current}</p>
-            )}
-            <p className="fix-suggested">{fixes.title.suggested}</p>
-            <p className="fix-why">{fixes.title.rationale}</p>
-          </div>
-
-          <div className="fix-block">
-            <div className="fix-head">
-              <span className="fix-label">Meta description</span>
-              <CopyBlock label="meta" text={fixes.metaDescription.suggested} />
-            </div>
-            {fixes.metaDescription.current && (
-              <p className="fix-current">Current: {fixes.metaDescription.current}</p>
-            )}
-            <p className="fix-suggested">{fixes.metaDescription.suggested}</p>
-            <p className="fix-why">{fixes.metaDescription.rationale}</p>
-          </div>
-
-          <div className="fix-block">
-            <div className="fix-head">
-              <span className="fix-label">JSON-LD structured data</span>
-              <CopyBlock label="JSON-LD" text={fixes.jsonLd} />
-            </div>
-            <pre className="code">{fixes.jsonLd}</pre>
-          </div>
-
-          {fixes.faq.length > 0 && (
-            <div className="fix-block">
-              <div className="fix-head">
-                <span className="fix-label">Answer-first FAQ (AEO)</span>
-                <CopyBlock
-                  label="FAQ"
-                  text={fixes.faq.map((f) => `Q: ${f.question}\nA: ${f.answer}`).join("\n\n")}
-                />
-              </div>
-              <dl className="faq">
-                {fixes.faq.map((f, i) => (
-                  <div key={i}>
-                    <dt>{f.question}</dt>
-                    <dd>{f.answer}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          )}
-          <p className="model-tag">Model: {fixes.model}</p>
-        </div>
-      )}
-    </section>
   );
 }
